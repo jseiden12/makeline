@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "Makeline: Novig Make Order Helper",
+  "short_name": "Makeline",
+  "version": "1.0.0",
+  "description": "Novig Make order helper: step arrows, American odds input, Match/Beat best, Middle, place in line, and American odds beside every price.",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "Makeline",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://novig.com/*",
+        "https://*.novig.com/*",
+        "https://novig.us/*",
+        "https://*.novig.us/*"
+      ],
+      "js": [
+        "src/page-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "https://novig.com/*",
+        "https://*.novig.com/*",
+        "https://novig.us/*",
+        "https://*.novig.us/*"
+      ],
+      "js": [
+        "src/odds.js",
+        "src/book.js",
+        "src/content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "minimum_chrome_version": "111"
+}

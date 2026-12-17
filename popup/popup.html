@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Makeline</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>Makeline</h1>
+    <p class="sub">Make order helper for Novig</p>
+  </header>
+
+  <label class="row">
+    <span>Make order price controls</span>
+    <input type="checkbox" id="enabled">
+  </label>
+
+  <label class="row">
+    <span>Typing 277 in Novig's price box means +277</span>
+    <input type="checkbox" id="typeAmerican">
+  </label>
+
+  <label class="row">
+    <span>American odds next to prices</span>
+    <input type="checkbox" id="showAmerican">
+  </label>
+
+  <label class="row">
+    <span>Show fees on the slip</span>
+    <input type="checkbox" id="showFees">
+  </label>
+
+  <label class="row">
+    <span>Order book</span>
+    <select id="currency">
+      <option value="auto">Match the slip</option>
+      <option value="CASH">Cash</option>
+      <option value="COIN">Coins</option>
+    </select>
+  </label>
+
+  <label class="row">
+    <span>Ignore best orders under</span>
+    <span class="money">$<input type="number" id="minDollars" min="0" step="1" inputmode="numeric"></span>
+  </label>
+  <p class="hint">Leave at $0 to match Novig's own best price. Raise it to skip tiny orders when matching or beating the best. Every order still counts toward your place in line.</p>
+
+  <p id="status" class="status" role="status"></p>
+
+  <footer>Makeline only fills in the price. You review and place every order yourself.</footer>
+  <script src="popup.js"></script>
+</body>
+</html>

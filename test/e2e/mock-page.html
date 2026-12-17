@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Novig (mock)</title>
+<style>
+  body { font: 14px system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; }
+  .slip { width: 340px; background: #1c1c1c; border-radius: 12px; padding: 16px; }
+  .slip h2 { font-size: 15px; margin: 0 0 12px; }
+  .toggle { display: flex; gap: 4px; margin-bottom: 12px; }
+  .toggle button { flex: 1; padding: 6px; background: #2a2a2a; color: #ccc; border: 0; border-radius: 6px; }
+  .toggle button[aria-pressed="true"] { background: #3d6bff; color: #fff; }
+  .inputs { display: flex; gap: 8px; }
+  .field { flex: 1; }
+  .field label { display: block; font-size: 11px; color: #888; margin-bottom: 4px; }
+  .box { min-height: 22px; padding: 8px; border: 1px solid #333; border-radius: 6px; outline: none; }
+  .box:focus { border-color: #3d6bff; }
+  .placeholder { color: #666; }
+  .cta { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 8px; background: #3d6bff; color: #fff; }
+  .meta { margin-top: 8px; font-size: 11px; color: #777; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+  'use strict';
+  // ---- options --------------------------------------------------------------
+  const params = new URLSearchParams(location.search);
+  const FMT = params.get('fmt') === 'american' ? 'american' : 'probability';
+  const POLL_MS = Number(params.get('poll') || 1000);
+  const TRANSPORT = params.get('transport') === 'fetch' ? 'fetch' : 'xhr';
+  const API = 'https://api.novig.us/nbx/v1';
+  const MARKET_ID = 'm1';
+  const OUTCOMES = (params.get('outcomes') || 'oA').split(',');
+  const NAMES = { oA: 'Gonzaga', oB: 'Michigan St' };
+  const TICK = 0.001, MIN = 0.001, MAX = 0.999;
+
+  // ---- state ----------------------------------------------------------------
+  const state = {
+    mode: params.get('mode') === 'take' ? 'take' : 'make',
+    raw: Object.fromEntries(OUTCOMES.map((id) => [id, ''])),
+    books: { CASH: null, COIN: null },
+    top: {},
+  };
+  let activeOutcome = null; // last focused / pressed odds input
+
+  // ---- price helpers (mirror Novig's bundle) --------------------------------
+  const round3 = (p) => Math.round(p * 1000) / 1000;
+  const clamp = (p) => Math.min(MAX, Math.max(MIN, p));
+
+  function americanToProb(a) {
+    if (!(a >= 100 || a <= -100)) return null;
+    return round3(a > 0 ? 100 / (a + 100) : -a / (100 - a));
+  }
+  function probToAmerican(p) {
+    const a = p >= 0.5 ? (-100 * p) / (1 - p) : (100 * (1 - p)) / p;
+    const r = Math.round(a);
+    return r > 0 ? '+' + r : String(r);
+  }
+  function rawToPrice(raw) {
+    if (!raw) return null;
+    if (FMT === 'probability') {
+      const p = Number(raw) / 1000;
+      return p >= MIN && p <= MAX ? round3(p) : null;
+    }
+    const a = Number(raw);
+    return Number.isFinite(a) ? americanToProb(a) : null;
+  }
+  function formatPrice(p) {
+    if (p == null) return '';
+    return FMT === 'probability' ? (100 * p).toFixed(1) + '%' : probToAmerican(p);
+  }
+  function bestBid(outcomeId) {
+    const book = state.books.CASH;
+    const bids = book && book.ladders[outcomeId] ? book.ladders[outcomeId].bids : [];
+    return bids.length ? Math.max(...bids.map((b) => b.price)) : null;
+  }
+  function takePrice(outcomeId) {
+    const book = state.books.CASH;
+    if (!book) return null;
+    let best = null;
+    for (const [id, ladder] of Object.entries(book.ladders)) {
+      if (id === outcomeId) continue;
+      for (const b of ladder.bids) best = best == null ? b.price : Math.max(best, b.price);
+    }
+    return best == null ? null : round3(1 - best);
+  }
+  function pennyJump(outcomeId) {
+    const b = bestBid(outcomeId);
+    return b == null ? null : clamp(round3(b + TICK));
+  }
+
+  // ---- keyboard: document keydown, bubble phase, no isTrusted check ---------
+  function applyKey(raw, key) {
+    if (key === 'Backspace') return raw.slice(0, -1);
+    if (FMT === 'probability') {
+      if (!/^[0-9.]$/.test(key)) return raw;
+      if (key === '.') return raw; // raw is whole tenths of a percent
+      if (raw === '0') return key; // lone leading zero is replaced
+      if (raw.length >= 3) return raw;
+      return raw + key;
+    }
+    // American
+    if (key === '-' || key === '+') {
+      return /^[+-]/.test(raw) ? key + raw.slice(1) : key + raw;
+    }
+    if (!/^[0-9.]$/.test(key)) return raw;
+    if (key === '.') return raw;
+    const digits = raw.replace(/[^0-9]/g, '');
+    if (digits.length >= 5) return raw;
+    if (raw === '') return '+' + key;
+    return raw + key;
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (state.mode !== 'make' || !activeOutcome) return;
+    const k = e.key;
+    const handled = /^[0-9.]$/.test(k) || k === 'Backspace' || (FMT === 'american' && (k === '-' || k === '+'));
+    if (!handled) return;
+    if (/^[0-9.]$/.test(k)) e.preventDefault();
+    const before = state.raw[activeOutcome];
+    const after = applyKey(before, k);
+    if (after !== before) {
+      state.raw[activeOutcome] = after;
+      window.__mock.keyLog.push({ outcomeId: activeOutcome, key: k, before, after, trusted: e.isTrusted });
+      render();
+    }
+  });
+
+  // ---- rendering ------------------------------------------------------------
+  const root = document.getElementById('root');
+  const slips = {};
+
+  function buildSlip(outcomeId) {
+    const slip = document.createElement('div');
+    slip.className = 'slip';
+    slip.innerHTML = `
+      <h2>Gonzaga Winner &middot; ${NAMES[outcomeId] || outcomeId}</h2>
+      <div class="toggle">
+        <button type="button" data-mode="take">Take</button>
+        <button type="button" data-mode="make">Make</button>
+      </div>
+      <div class="inputs">
+        <div class="field">
+          <label>Odds</label>
+          <div class="box odds" data-testid="order-odds-input-${outcomeId}"></div>
+        </div>
+        <div class="field">
+          <label>Amount</label>
+          <div class="box amount" data-testid="order-amount-input-${outcomeId}" tabindex="0">$</div>
+        </div>
+      </div>
+      <button type="button" class="cta" data-testid="orderslip-cta">Place order</button>
+      <div class="meta">Cash</div>`;
+    slip.querySelectorAll('.toggle button').forEach((b) =>
+      b.addEventListener('click', () => window.__mock.setMode(b.dataset.mode)));
+    const odds = slip.querySelector('.odds');
+    const activate = () => { if (state.mode === 'make') activeOutcome = outcomeId; };
+    odds.addEventListener('focus', activate);
+    odds.addEventListener('pointerdown', activate);
+    slip.querySelector('.cta').addEventListener('click', () => {
+      window.__mock.placed.push({ outcomeId, mode: state.mode, price: window.__mock.getPrice(outcomeId) });
+    });
+    root.appendChild(slip);
+    return { slip, odds };
+  }
+
+  function render() {
+    for (const id of OUTCOMES) {
+      const s = slips[id] || (slips[id] = buildSlip(id));
+      s.slip.querySelectorAll('.toggle button').forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
+      s.odds.setAttribute('tabindex', state.mode === 'make' ? '0' : '-1');
+      // Rebuild the children each render, like React re-rendering text.
+      s.odds.textContent = '';
+      if (state.mode === 'take') {
+        s.odds.append(formatPrice(takePrice(id)));
+      } else if (state.raw[id] === '') {
+        const ph = document.createElement('span');
+        ph.className = 'placeholder';
+        ph.textContent = formatPrice(pennyJump(id));
+        s.odds.append(ph);
+      } else {
+        s.odds.append(FMT === 'probability' ? formatPrice(rawToPrice(state.raw[id])) || state.raw[id] : state.raw[id]);
+      }
+    }
+  }
+
+  // ---- polling (XHR like the real app; ?transport=fetch to use fetch) -------
+  function get(url) {
+    if (TRANSPORT === 'fetch') return fetch(url).then((r) => r.json());
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('GET', url);
+      xhr.onload = () => { try { resolve(JSON.parse(xhr.responseText)); } catch (err) { reject(err); } };
+      xhr.onerror = reject;
+      xhr.send();
+    });
+  }
+  // ?api=v3: the novig.com app. Market metadata over REST, the book over the
+  // v3 WebSocket (snapshot, then deltas), top-of-book without minQty.
+  const API_V3 = params.get('api') === 'v3';
+  const v3 = { orders: new Map() };
+  function v3Publish() {
+    const ladders = {};
+    for (const [id, o] of v3.orders) {
+      (ladders[o.outcomeId] = ladders[o.outcomeId] || { bids: [], asks: [] }).bids.push({
+        id, price: Number(o.price), qty: o.qty, timestamp: '2026-12-17T10:00:00Z', status: 'OPEN', currency: 'CASH' });
+    }
+    state.books.CASH = { market: { id: MARKET_ID, outcomes: [{ id: 'oA', index: 0 }, { id: 'oB', index: 1 }] }, ladders };
+    state.books.COIN = state.books.CASH;
+    window.__mock.polls++;
+    render();
+  }
+  function startV3() {
+    get('https://api.novig.us/nbx/v3/catalog/markets/' + MARKET_ID).catch(() => {});
+    const ws = new WebSocket('wss://api.novig.us/nbx/v3/ws', ['bearer', 'test-token']);
+    ws.onopen = () => ws.send(JSON.stringify({ subscribe: { markets: { [MARKET_ID]: 'book' }, events: {}, private: [] }, nonce: 1 }));
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      const snap = msg.snapshot && msg.snapshot[MARKET_ID];
+      if (snap) {
+        v3.orders.clear();
+        for (const oid of Object.keys(snap.book.orders)) for (const o of snap.book.orders[oid]) v3.orders.set(o.orderId, { outcomeId: oid, price: o.price, qty: o.qty });
+        v3Publish();
+      }
+      const d = msg.delta && msg.delta[MARKET_ID];
+      if (d) {
+        for (const x of d.book.deltas) {
+          if (x.kind === 'add') v3.orders.set(x.orderId, { outcomeId: x.outcomeId, price: x.price, qty: x.qty });
+          else if (x.kind === 'update' && v3.orders.has(x.orderId)) v3.orders.get(x.orderId).qty = x.remaining;
+          else if (x.kind === 'remove') v3.orders.delete(x.orderId);
+        }
+        v3Publish();
+      }
+    };
+    setInterval(() => {
+      for (const id of OUTCOMES) get(`${API}/markets/top-of-book?outcomeId=${id}&currency=CASH`).then((t) => { state.top[id] = t; }).catch(() => {});
+    }, POLL_MS);
+  }
+
+  function poll() {
+    if (API_V3) return;
+    for (const cur of ['CASH', 'COIN']) {
+      get(`${API}/markets/book/batch?marketIds=${MARKET_ID}&currency=${cur}`)
+        .then((books) => { state.books[cur] = books.find((b) => b.market.id === MARKET_ID) || null; window.__mock.polls++; render(); })
+        .catch(() => {});
+    }
+    for (const id of OUTCOMES) {
+      get(`${API}/markets/top-of-book?outcomeId=${id}&currency=CASH&minQty=5000`)
+        .then((t) => { state.top[id] = t; })
+        .catch(() => {});
+    }
+  }
+
+  // ---- test hooks -----------------------------------------------------------
+  window.__mock = {
+    fmt: FMT,
+    polls: 0,
+    keyLog: [],
+    placed: [],
+    getRaw: (id) => state.raw[id],
+    getPrice: (id) => rawToPrice(state.raw[id]),
+    getDisplay: (id) => (slips[id] ? slips[id].odds.textContent : null),
+    setMode(mode) {
+      state.mode = mode === 'take' ? 'take' : 'make';
+      if (state.mode === 'take') activeOutcome = null;
+      render();
+    },
+    setRaw(id, raw) { state.raw[id] = raw; render(); },
+  };
+
+  render();
+  if (API_V3) startV3();
+  poll();
+  setInterval(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>
